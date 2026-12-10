@@ -18,7 +18,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: >-
+        ${{ (steps.deployment.outcome == 'success' && steps.deployment.outputs.page_url) ||
+            (steps.deployment_retry.outcome == 'success' && steps.deployment_retry.outputs.page_url) ||
+            steps.deployment_final.outputs.page_url }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -49,9 +52,29 @@ jobs:
       - name: Deploy verified catalog
         id: deployment
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+      # Pages can fail to see the artifact immediately after upload.
+      - name: Wait before retrying Pages deployment
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 20
+      - name: Retry Pages deployment
+        if: steps.deployment.outcome == 'failure'
+        id: deployment_retry
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before the final Pages attempt
+        if: steps.deployment_retry.outcome == 'failure'
+        run: sleep 60
+      - name: Make the final Pages deployment attempt
+        if: steps.deployment_retry.outcome == 'failure'
+        id: deployment_final
+        uses: actions/deploy-pages@v4
       - name: Verify the public manifest and representative search/barcode shards
         env:
-          CATALOG_PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          CATALOG_PAGE_URL: >-
+            ${{ (steps.deployment.outcome == 'success' && steps.deployment.outputs.page_url) ||
+                (steps.deployment_retry.outcome == 'success' && steps.deployment_retry.outputs.page_url) ||
+                steps.deployment_final.outputs.page_url }}
         run: >-
           python3 tools/verify_public_catalog.py
           --manifest dist/manifest.json --base-url "$CATALOG_PAGE_URL"
